@@ -1199,6 +1199,7 @@ class MainFrame : public wxFrame {
         };
         count(root);
         photo_tree->Expand(root);
+        wxTreeItemId first_sel;
         {
             std::function<void(wxTreeItemId)> restore = [&](wxTreeItemId id) {
                 wxTreeItemIdValue cookie;
@@ -1206,11 +1207,16 @@ class MainFrame : public wxFrame {
                 while (ch.IsOk()) {
                     if (auto* fd = dynamic_cast<TreeFolderData*>(photo_tree->GetItemData(ch))) {
                         if (expanded_folders.count(fd->rel_path)) photo_tree->Expand(ch);
-                        if (selected_folder_paths.count(fd->rel_path)) photo_tree->SelectItem(ch);
+                        if (selected_folder_paths.count(fd->rel_path)) {
+                            photo_tree->SelectItem(ch);
+                            if (!first_sel.IsOk()) first_sel = ch;
+                        }
                     } else if (auto* pd = dynamic_cast<TreePhotoData*>(photo_tree->GetItemData(ch))) {
                         if (pd->photo_idx >= 0 && pd->photo_idx < int(shown_photo_idxs.size()) &&
-                            selected_photo_ids.count(all_photos[shown_photo_idxs[pd->photo_idx]].id))
+                            selected_photo_ids.count(all_photos[shown_photo_idxs[pd->photo_idx]].id)) {
                             photo_tree->SelectItem(ch);
+                            if (!first_sel.IsOk()) first_sel = ch;
+                        }
                     }
                     restore(ch);
                     ch = photo_tree->GetNextChild(id, cookie);
@@ -1218,10 +1224,12 @@ class MainFrame : public wxFrame {
             };
             restore(root);
         }
-        wxTreeItemId cur = photo_tree->GetFocusedItem();
-        if (!cur.IsOk()) cur = photo_tree->GetSelection();
-        if (cur.IsOk()) photo_tree->EnsureVisible(cur);
         photo_tree->Thaw();
+        if (first_sel.IsOk()) {
+            photo_tree->SetFocusedItem(first_sel);
+            photo_tree->EnsureVisible(first_sel);
+            wxTheApp->CallAfter([this, first_sel]() { if (first_sel.IsOk()) photo_tree->EnsureVisible(first_sel); });
+        }
     }
 
     void update_thumb_strip() {
@@ -1674,6 +1682,7 @@ public:
         if (in_apply_filter) return;
         in_apply_filter = true;
         int yf = y_from->GetValue(), yt = y_to->GetValue();
+        int first_sel_row = -1;
         std::set<int> sel_ids; for (int idx : get_selected_photo_indices()) sel_ids.insert(all_photos[idx].id);
         std::vector<wxString> qtags;
         if (tag_search) {
@@ -1719,10 +1728,12 @@ public:
             const auto& p = all_photos[idx];
             std::string y_str = (p.year > 0) ? std::to_string(p.year) : "?";
             int row = photo_list->Append(safe_wx((p.has_loc ? "[GPS] " : "[нет места] ") + p.name + " (" + y_str + ")"));
-            if (sel_ids.count(p.id)) photo_list->SetSelection(row);
+            if (sel_ids.count(p.id)) { photo_list->SetSelection(row); if (first_sel_row < 0) first_sel_row = row; }
         }
         if (tree_view_active()) rebuild_photo_tree();
-        photo_list->Thaw(); in_apply_filter = false; update_thumb_strip(); map_panel->SetPhotos(std::move(vis));
+        photo_list->Thaw(); in_apply_filter = false;
+        if (first_sel_row >= 0) photo_list->EnsureVisible(first_sel_row);
+        update_thumb_strip(); map_panel->SetPhotos(std::move(vis));
     }
     void reload_photos() {
         bool unp = chk_unplaced->GetValue(); std::string fld = saved_folder;
