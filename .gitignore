@@ -1,0 +1,15 @@
+build/
+data/
+third_party/
+tools/
+*.pmtiles
+*.gpkg
+*.sqlite
+*.geojson
+*.webp
+*.tif
+*.exe
+*.tmp
+PhotoMap
+PhotoMap.desktop
+install
