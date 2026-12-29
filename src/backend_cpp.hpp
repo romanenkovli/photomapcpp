@@ -478,7 +478,7 @@ public:
         sqlite3_finalize(st);
     }
 
-    void set_photo_tags(int pid, const std::string& raw_tags) {
+    static std::string normalize_tags(const std::string& raw_tags) {
         std::vector<std::string> parts;
         std::string cur;
         for (char c : raw_tags) {
@@ -501,6 +501,29 @@ public:
             if (!norm.empty()) norm += ",";
             norm += t;
         }
+        return norm;
+    }
+
+    std::string get_photo_tags(int pid) {
+        std::lock_guard<std::mutex> lk(db_mtx);
+        sqlite3_stmt* st = nullptr;
+        std::string tags;
+        if (sqlite3_prepare_v2(db, "SELECT COALESCE(tags, '') FROM photos WHERE id = ?;", -1, &st, nullptr) == SQLITE_OK) {
+            sqlite3_bind_int(st, 1, pid);
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                const char* tg = reinterpret_cast<const char*>(sqlite3_column_text(st, 0));
+                if (tg) tags = tg;
+            }
+        }
+        sqlite3_finalize(st);
+        return tags;
+    }
+
+    std::string add_photo_tags(int pid, const std::string& raw_tags) {
+        std::string combined = get_photo_tags(pid);
+        if (!combined.empty()) combined += ",";
+        combined += raw_tags;
+        std::string norm = normalize_tags(combined);
         std::lock_guard<std::mutex> lk(db_mtx);
         sqlite3_stmt* st = nullptr;
         sqlite3_prepare_v2(db, "UPDATE photos SET tags = ? WHERE id = ?;", -1, &st, nullptr);
@@ -508,6 +531,19 @@ public:
         sqlite3_bind_int(st, 2, pid);
         sqlite3_step(st);
         sqlite3_finalize(st);
+        return norm;
+    }
+
+    std::string set_photo_tags(int pid, const std::string& raw_tags) {
+        std::string norm = normalize_tags(raw_tags);
+        std::lock_guard<std::mutex> lk(db_mtx);
+        sqlite3_stmt* st = nullptr;
+        sqlite3_prepare_v2(db, "UPDATE photos SET tags = ? WHERE id = ?;", -1, &st, nullptr);
+        sqlite3_bind_text(st, 1, norm.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(st, 2, pid);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+        return norm;
     }
 
     void clear_photo_location(int pid) {

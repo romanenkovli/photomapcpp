@@ -1425,10 +1425,11 @@ public:
         SetSizer(root_sizer);
 
         map_panel->on_region_downloaded = [this]() { reload_downloaded(); };
-        map_panel->on_cluster_click = [this](const std::vector<PhotoItem>& items) {
+        map_panel->on_cluster_click = [this](const std::vector<PhotoItem>& src_items) {
+            auto items = src_items;
             wxDialog dlg(this, wxID_ANY, wxString::FromUTF8("Фотографии точки"), wxDefaultPosition, wxSize(780, 520));
             auto* sizer = new wxBoxSizer(wxVERTICAL);
-            auto* lb = new wxListBox(&dlg, wxID_ANY);
+            auto* lb = new wxListBox(&dlg, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxLB_EXTENDED);
             for (const auto& it : items) lb->Append(safe_wx(it.name + " (" + (it.year > 0 ? std::to_string(it.year) : "?") + ")"));
             lb->SetSelection(0);
             auto* preview = new wxStaticBitmap(&dlg, wxID_ANY, wxBitmap(300, 240));
@@ -1443,33 +1444,47 @@ public:
                 dlg.Layout();
             };
             load_prev(0);
-            lb->Bind(wxEVT_LISTBOX, [&](wxCommandEvent&) { load_prev(lb->GetSelection()); });
+            auto first_sel = [&]() { wxArrayInt sels; lb->GetSelections(sels); return sels.empty() ? wxNOT_FOUND : sels[0]; };
+            lb->Bind(wxEVT_LISTBOX, [&](wxCommandEvent&) { load_prev(first_sel()); });
 
             auto* tag_row = new wxBoxSizer(wxHORIZONTAL);
             tag_row->Add(new wxStaticText(&dlg, wxID_ANY, wxString::FromUTF8("Теги:")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
             auto* tag_edit = new wxTextCtrl(&dlg, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
             tag_row->Add(tag_edit, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+            auto* b_sel_all = new wxButton(&dlg, wxID_ANY, wxString::FromUTF8("Выбрать все"));
+            tag_row->Add(b_sel_all, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
             auto* b_save_tags = new wxButton(&dlg, wxID_ANY, wxString::FromUTF8("Сохранить теги"));
             tag_row->Add(b_save_tags, 0, wxALIGN_CENTER_VERTICAL);
             auto upd_tag_field = [&]() {
-                int idx = lb->GetSelection();
-                if (idx != wxNOT_FOUND && idx < int(items.size())) tag_edit->SetValue(safe_wx(items[idx].tags));
+                wxArrayInt sels;
+                lb->GetSelections(sels);
+                if (sels.empty() || sels[0] >= int(items.size())) return;
+                if (sels.size() == 1) tag_edit->SetValue(safe_wx(items[sels[0]].tags));
+                else {
+                    tag_edit->Clear();
+                    tag_edit->SetHint(wxString::FromUTF8("Добавить теги ко всем выделенным (через запятую)..."));
+                }
             };
             upd_tag_field();
-            lb->Bind(wxEVT_LISTBOX, [&](wxCommandEvent&) { load_prev(lb->GetSelection()); upd_tag_field(); });
+            lb->Bind(wxEVT_LISTBOX, [&](wxCommandEvent&) { load_prev(first_sel()); upd_tag_field(); });
+            b_sel_all->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { for (unsigned i = 0; i < lb->GetCount(); ++i) lb->Select(i); load_prev(first_sel()); upd_tag_field(); });
             auto save_tags = [&]() {
-                int idx = lb->GetSelection();
-                if (idx == wxNOT_FOUND || idx >= int(items.size())) return;
-                int pid = items[idx].id;
+                wxArrayInt sels;
+                lb->GetSelections(sels);
+                if (sels.empty()) return;
+                std::vector<int> pids;
+                for (size_t i = 0; i < sels.size(); ++i) if (sels[i] < int(items.size())) pids.push_back(items[sels[i]].id);
+                bool single = pids.size() == 1;
                 std::string raw = std::string(tag_edit->GetValue().utf8_str());
-                std::thread([this, pid, raw]() {
-                    backend.set_photo_tags(pid, raw);
-                    wxTheApp->CallAfter([this, pid, raw]() {
-                        for (auto& ph : all_photos) if (ph.id == pid) ph.tags = raw;
-                        apply_year_filter();
-                        export_meta_async();
-                    });
-                }).detach();
+                for (size_t i = 0; i < sels.size(); ++i) {
+                    if (sels[i] >= int(items.size())) continue;
+                    int pid = items[sels[i]].id;
+                    std::string res = single ? backend.set_photo_tags(pid, raw) : backend.add_photo_tags(pid, raw);
+                    items[sels[i]].tags = res;
+                    for (auto& ph : all_photos) if (ph.id == pid) ph.tags = res;
+                }
+                apply_year_filter();
+                export_meta_async();
             };
             b_save_tags->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { save_tags(); });
             tag_edit->Bind(wxEVT_TEXT_ENTER, [&](wxCommandEvent&) { save_tags(); });
@@ -1587,14 +1602,20 @@ public:
                 }
                 else if (ev.GetId() == 4) {
                     if (!confirm_folder_action(pids.size())) return;
-                    wxTextEntryDialog td(this, wxString::FromUTF8("Введите теги через запятую (применится ко всем выбранным фото):"), wxString::FromUTF8("Изменить теги"));
+                    bool single = pids.size() == 1;
+                    std::string cur_tags;
+                    if (single)
+                        for (const auto& ph : all_photos) if (ph.id == pids[0]) { cur_tags = ph.tags; break; }
+                    wxTextEntryDialog td(this, wxString::FromUTF8(single ? "Введите теги через запятую:" : "Введите теги через запятую (будут добавлены к существующим):"), wxString::FromUTF8("Изменить теги"), safe_wx(cur_tags));
                     if (td.ShowModal() == wxID_OK) {
                         std::string raw = std::string(td.GetValue().utf8_str());
-                        std::thread([this, pids, raw]() {
-                            for (int pid : pids) backend.set_photo_tags(pid, raw);
-                            wxTheApp->CallAfter([this, pids, raw]() {
-                                for (auto& ph : all_photos)
-                                    for (int pid : pids) if (ph.id == pid) ph.tags = raw;
+                        std::thread([this, pids, single, raw]() {
+                            std::vector<std::pair<int, std::string>> results;
+                            for (int pid : pids)
+                                results.emplace_back(pid, single ? backend.set_photo_tags(pid, raw) : backend.add_photo_tags(pid, raw));
+                            wxTheApp->CallAfter([this, results = std::move(results)]() {
+                                for (const auto& [pid, tags] : results)
+                                    for (auto& ph : all_photos) if (ph.id == pid) ph.tags = tags;
                                 apply_year_filter();
                                 status_lbl->SetLabel(wxString::FromUTF8("Теги сохранены"));
                                 export_meta_async();
