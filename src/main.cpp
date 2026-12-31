@@ -477,7 +477,11 @@ private:
                 canvas->add(sh);
                 continue;
             }
-            if (is_contour) { sh->strokeWidth(1.1f); sh->strokeFill(140, 88, 40, 200); }
+            if (is_contour) {
+                if (zoom < 11) continue;
+                if (zoom < 13) { sh->strokeWidth(0.75f); sh->strokeFill(145, 98, 52, 95); }
+                else { sh->strokeWidth(1.0f); sh->strokeFill(140, 88, 40, 175); }
+            }
             else if (line.layer == "boundaries") { float d[2] = {4.0f, 3.0f}; sh->strokeDash(d, 2); sh->strokeWidth(1.2f); sh->strokeFill(140, 130, 155, 220); }
             else if (is_path(line.kind, line.kind_detail)) { if (zoom < 11) continue; float d[2] = {3.0f, 2.5f}; sh->strokeDash(d, 2); sh->strokeWidth(1.2f); sh->strokeFill(122, 106, 88, 230); }
             else if (line.kind == "highway") { sh->strokeWidth(zoom >= 13 ? 5.0f : 2.2f); sh->strokeFill(255, 209, 138, 255); }
@@ -727,7 +731,7 @@ private:
         }
         if (found_bdt) {
             if (cached_bmp.IsOk()) { draw_bitmap(cached_bmp); return; }
-            if (rendered_this_frame < 6) {
+            if (rendered_this_frame < 16) {
                 ++rendered_this_frame;
                 int dz = zoom - found_pz;
                 int sub_x = wx_t & ((1 << dz) - 1), sub_y = ty & ((1 << dz) - 1);
@@ -825,7 +829,7 @@ private:
                         const DecodedTile& tile = *it->second;
                         double sc = draw_px / double(tile.extent ? tile.extent : 4096);
                         for (const auto& lbl : tile.labels) {
-                            if ((lbl.is_road && zoom < 14) || (lbl.is_contour && zoom < 11)) continue;
+                            if ((lbl.is_road && zoom < 14) || (lbl.is_contour && zoom < 13)) continue;
                             if (lbl.is_water && zoom < 10) continue;
                             double icon_w = 0.0;
                             if (lbl.is_poi) {
