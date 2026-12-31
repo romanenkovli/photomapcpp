@@ -1047,7 +1047,6 @@ class MainFrame : public wxFrame {
     wxSplitterWindow *ph_split;
     wxPanel *list_holder;
     wxTreeListCtrl *photo_tree;
-    wxTreeListItem tree_root;
     wxListBox *photo_list, *dl_list;
     wxPanel *thumb_strip;
     wxSpinCtrl *year_spin;
@@ -1088,13 +1087,14 @@ class MainFrame : public wxFrame {
     bool is_photo_hidden(const PhotoItem& p) const {
         if (!tree_view_active() || hidden_folders.empty()) return false;
         std::string rel = p.original_path;
+        std::replace(rel.begin(), rel.end(), '\\', '/');
         if (!saved_folder.empty() && rel.rfind(saved_folder, 0) == 0) {
             rel = rel.substr(saved_folder.size());
-            while (!rel.empty() && (rel[0] == '/' || rel[0] == '\\')) rel.erase(rel.begin());
+            while (!rel.empty() && rel[0] == '/') rel.erase(rel.begin());
         }
         size_t pos = 0;
-        while ((pos = rel.find_first_of("/\\", pos)) != std::string::npos) {
-            if (hidden_folders.count(rel.substr(0, pos))) return true;
+        while ((pos = rel.find('/', pos)) != std::string::npos) {
+            if (hidden_folders.count("/" + rel.substr(0, pos))) return true;
             ++pos;
         }
         return false;
@@ -1169,11 +1169,11 @@ class MainFrame : public wxFrame {
                     ch = photo_tree->GetNextSibling(ch);
                 }
             };
-            if (tree_root.IsOk()) scan(tree_root);
+            if (photo_tree->GetRootItem().IsOk()) scan(photo_tree->GetRootItem());
         }
         photo_tree->Freeze();
         photo_tree->DeleteAllItems();
-        tree_root = photo_tree->AppendItem(wxTreeListItem(), wxString::FromUTF8("Фото"));
+        wxTreeListItem tree_root = photo_tree->GetRootItem();
         std::map<std::string, wxTreeListItem> folders;
         for (int pos_i = 0; pos_i < int(shown_photo_idxs.size()); ++pos_i) {
             int idx = shown_photo_idxs[pos_i];
@@ -1347,6 +1347,7 @@ public:
         photo_tree = new wxTreeListCtrl(list_holder, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                         wxTL_DEFAULT_STYLE | wxTL_MULTIPLE | wxTL_CHECKBOX | wxTL_NO_HEADER);
         photo_tree->AppendColumn(wxString::FromUTF8("Фото"));
+        photo_tree->SetColumnWidth(0, 360);
         photo_list->Hide();
         photo_tree->Show(true);
         lh_sizer->Add(photo_list, 1, wxEXPAND);
